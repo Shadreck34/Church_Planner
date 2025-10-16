@@ -1,5 +1,58 @@
-from flask import Flask, json, request, jsonify, Response, render_template
-from flask_mysqldb import MySQL
+import sys
+import importlib
+import pymysql
+
+# Ensure PyMySQL is used as MySQLdb (required for some hosts like PlanetScale)
+pymysql.install_as_MySQLdb()
+
+# Some libraries import symbols from MySQLdb.constants (for example COMMAND).
+# PyMySQL provides an equivalent constants module at pymysql.constants — make
+# it available to importers as MySQLdb.constants so `from MySQLdb.constants import COMMAND`
+# works even when using PyMySQL as a MySQLdb shim.
+try:
+    import pymysql.constants as _pymysql_constants
+    # Overwrite any existing MySQLdb.constants module with the pymysql.constants module
+    sys.modules['MySQLdb.constants'] = _pymysql_constants
+    # Also ensure common submodules (COMMAND, CLIENT, FIELD_TYPE, FLAG, CR, ER) map across
+    for sub in ('COMMAND', 'CLIENT', 'FIELD_TYPE', 'FLAG', 'CR', 'ER', 'SERVER_STATUS'):
+        try:
+            mod = importlib.import_module(f'pymysql.constants.{sub}')
+            sys.modules[f'MySQLdb.constants.{sub}'] = mod
+            setattr(_pymysql_constants, sub, mod)
+        except Exception:
+            pass
+    # Some environments already have MySQLdb.constants loaded from mysqlclient.
+    # If so, import pymysql.constants.COMMAND and attach it to that module so
+    # `from MySQLdb.constants import COMMAND` works.
+    try:
+        pym_cmd = importlib.import_module('pymysql.constants.COMMAND')
+        try:
+            import MySQLdb.constants as mysql_const
+            if not hasattr(mysql_const, 'COMMAND'):
+                setattr(mysql_const, 'COMMAND', pym_cmd)
+        except Exception:
+            # If importing mysqlclient's module fails, ignore — our sys.modules mapping will be used.
+            pass
+    except Exception:
+        pass
+    # Ensure submodules (e.g., COMMAND) are available under MySQLdb.constants
+    try:
+        import pymysql.constants.COMMAND as _pymysql_command
+        sys.modules.setdefault('MySQLdb.constants.COMMAND', _pymysql_command)
+        # set attribute on the parent module object if present
+        parent = sys.modules.get('MySQLdb.constants')
+        if parent and not hasattr(parent, 'COMMAND'):
+            try:
+                setattr(parent, 'COMMAND', _pymysql_command)
+            except Exception:
+                pass
+    except Exception:
+        # COMMAND submodule may not exist in some PyMySQL versions; ignore
+        pass
+except Exception:
+    pass
+
+from flask import Flask, json, request, jsonify, Response, render_template, g
 from flask_cors import CORS
 from datetime import datetime, timedelta, timezone, time as dt_time
 import traceback
@@ -16,12 +69,24 @@ from config import Config
 # Ensure PyMySQL is used as MySQLdb (required for some hosts like PlanetScale)
 pymysql.install_as_MySQLdb()
 
-# Serve the existing frontend folder as Flask's static/templates so we don't need to move files.
+# Some libraries import symbols from MySQLdb.constants (for example COMMAND).
+# PyMySQL provides an equivalent constants module at pymysql.constants — make
+# it available to importers as MySQLdb.constants so `from MySQLdb.constants import COMMAND`
+# works even when using PyMySQL as a MySQLdb shim.
+import sys
+try:
+    import pymysql.constants as _pymysql_constants
+    # Register module under the name expected by code that imports MySQLdb.constants
+    sys.modules.setdefault('MySQLdb.constants', _pymysql_constants)
+except Exception:
+    pass
+
+# Configure Flask to use local backend/static and backend/templates
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
 FRONTEND_DIR = os.path.normpath(os.path.join(BASE_DIR, '..', 'frontend'))
 
-# static_url_path='' serves static files (CSS/JS) at the app root (so files like /stylenew.css work)
-app = Flask(__name__, static_folder=FRONTEND_DIR, static_url_path='', template_folder=FRONTEND_DIR)
+# Serve static files from backend/static and templates from backend/templates
+app = Flask(__name__, static_folder=os.path.join(BASE_DIR, 'static'), static_url_path='/static', template_folder=os.path.join(BASE_DIR, 'templates'))
 app.config.from_object(Config)
 
 # If Render / PlanetScale provide a DATABASE_URL, parse it and override MySQL config
@@ -41,12 +106,137 @@ if db_url:
 
 # CORS configuration
 CORS(app, 
-    origins=["http://127.0.0.1:5500", "http://localhost:5500", "http://localhost:3000"],
+    origins=[
+        "http://127.0.0.1:5500",
+        "http://localhost:5500",
+        "http://localhost:3000",
+        "https://event-management-xcpc.onrender.com"
+    ],
     methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization", "Accept"],
     supports_credentials=True)
 
-mysql = MySQL(app)
+class SimpleMySQL:
+    """Tiny replacement for flask_mysqldb.MySQL that uses PyMySQL under the hood.
+    Provides `.connection` property that returns a connection object with `.cursor()`.
+    """
+    def __init__(self, app=None):
+        self.app = app
+
+    def _connect(self):
+        cfg = self.app.config
+        conn_kwargs = {
+            'host': cfg.get('MYSQL_HOST', 'localhost'),
+            'user': cfg.get('MYSQL_USER', 'root'),
+            'password': cfg.get('MYSQL_PASSWORD', ''),
+            'db': cfg.get('MYSQL_DB', ''),
+            'charset': 'utf8mb4',
+            'cursorclass': pymysql.cursors.Cursor,
+            'autocommit': True
+        }
+        port = cfg.get('MYSQL_PORT') or cfg.get('PORT')
+        if port:
+            try:
+                conn_kwargs['port'] = int(port)
+            except Exception:
+                pass
+        return pymysql.connect(**conn_kwargs)
+
+    @property
+    def connection(self):
+        # store on flask.g to reuse per-request
+        if not hasattr(g, 'mysql_db') or g.mysql_db is None:
+            g.mysql_db = self._connect()
+        return g.mysql_db
+
+
+# instantiate wrapper
+mysql = SimpleMySQL(app)
+
+
+@app.teardown_appcontext
+def close_mysql_connection(exc):
+    db = getattr(g, 'mysql_db', None)
+    if db is not None:
+        try:
+            db.close()
+        except Exception:
+            pass
+
+
+# Serve main pages
+@app.route('/')
+def index():
+    try:
+        return render_template('index.html')
+    except Exception:
+        # Fallback to original frontend directory if template missing
+        from flask import send_from_directory
+        return send_from_directory(FRONTEND_DIR, 'index.html')
+
+@app.route('/login')
+def login_page():
+    try:
+        return render_template('login.html')
+    except Exception:
+        from flask import send_from_directory
+        return send_from_directory(FRONTEND_DIR, 'login.html')
+
+@app.route('/register')
+def register_page():
+    try:
+        return render_template('register.html')
+    except Exception:
+        from flask import send_from_directory
+        return send_from_directory(FRONTEND_DIR, 'register.html')
+
+@app.route('/admin')
+def admin_page():
+    try:
+        return render_template('admin.html')
+    except Exception:
+        from flask import send_from_directory
+        return send_from_directory(FRONTEND_DIR, 'admin.html')
+
+@app.route('/add_bulletin')
+def add_bulletin_page():
+    try:
+        return render_template('add_bulletin.html')
+    except Exception:
+        from flask import send_from_directory
+        return send_from_directory(FRONTEND_DIR, 'add_bulletin.html')
+
+@app.route('/edit_event')
+def edit_event_page():
+    try:
+        return render_template('edit_event.html')
+    except Exception:
+        from flask import send_from_directory
+        return send_from_directory(FRONTEND_DIR, 'edit_event.html')
+
+@app.route('/reports')
+def reports_page():
+    try:
+        return render_template('reports.html')
+    except Exception:
+        from flask import send_from_directory
+        return send_from_directory(FRONTEND_DIR, 'reports.html')
+
+@app.route('/start_planning')
+def start_planning_page():
+    try:
+        return render_template('start_planning.html')
+    except Exception:
+        from flask import send_from_directory
+        return send_from_directory(FRONTEND_DIR, 'start_planning.html')
+
+@app.route('/view_plans')
+def view_plans_page():
+    try:
+        return render_template('view_plans.html')
+    except Exception:
+        from flask import send_from_directory
+        return send_from_directory(FRONTEND_DIR, 'view_plans.html')
 
 # Define user roles
 ROLES = {

@@ -1,10 +1,35 @@
-// Copied from frontend/auth.js (truncated). Update API_BASE if Render host differs.
-const API_BASE = '/api';
+// Dynamic API base supports both local dev and Render
+const API_BASE = (function() {
+    const origin = window.location.origin;
+    // If running from file:// or static hosting, default to localhost
+    if (origin.startsWith('file:')) return 'http://127.0.0.1:5000';
+    return origin;
+})();
 
 const AuthService = {
     getToken() { return localStorage.getItem('accessToken'); },
-    async login(email, password) { /* ... keep full implementation from original file if needed */ },
-    async register(email, password, name) { /* ... */ },
+    async login(email, password) {
+        const res = await fetch(`${API_BASE}/login`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email, password })
+        });
+        if (!res.ok) throw new Error((await res.json()).message || 'Login failed');
+        const data = await res.json();
+        this.setAuthData(data);
+        return data;
+    },
+    async register(email, password, name) {
+        const res = await fetch(`${API_BASE}/register`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email, password, name })
+        });
+        if (!res.ok) throw new Error((await res.json()).message || 'Registration failed');
+        const data = await res.json();
+        this.setAuthData(data);
+        return data;
+    },
     setAuthData(data) { localStorage.setItem('accessToken', data.access_token); localStorage.setItem('refreshToken', data.refresh_token); localStorage.setItem('user', JSON.stringify(data.user)); },
     clearAuthData() { localStorage.removeItem('accessToken'); localStorage.removeItem('refreshToken'); localStorage.removeItem('user'); },
     getCurrentUser() { const user = localStorage.getItem('user'); return user ? JSON.parse(user) : null; },
