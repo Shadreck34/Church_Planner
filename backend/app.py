@@ -64,7 +64,12 @@ import pymysql
 from urllib.parse import urlparse
 from queue import Queue
 
-from config import Config
+try:
+    # When running as a package (Render: backend.app)
+    from .config import Config  # type: ignore
+except Exception:
+    # Fallback for local runs (python app.py from backend directory)
+    from config import Config  # type: ignore
 
 # Ensure PyMySQL is used as MySQLdb (required for some hosts like PlanetScale)
 pymysql.install_as_MySQLdb()
