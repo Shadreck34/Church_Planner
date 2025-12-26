@@ -110,13 +110,34 @@ if db_url:
         pass
 
 # CORS configuration
-CORS(app, 
-    origins=[
+# Read CORS origins from environment variable, with fallback defaults
+cors_origins_env = os.getenv('CORS_ORIGINS', '')
+if cors_origins_env:
+    cors_origins = [origin.strip() for origin in cors_origins_env.split(',') if origin.strip()]
+else:
+    cors_origins = [
         "http://127.0.0.1:5500",
         "http://localhost:5500",
         "http://localhost:3000",
         "https://event-management-xcpc.onrender.com"
-    ],
+    ]
+
+# Add Railway URL if RAILWAY_PUBLIC_DOMAIN is set
+railway_domain = os.getenv('RAILWAY_PUBLIC_DOMAIN')
+if railway_domain:
+    railway_url = f"https://{railway_domain}"
+    if railway_url not in cors_origins:
+        cors_origins.append(railway_url)
+
+# Add Vercel frontend URL if set
+vercel_url = os.getenv('VERCEL_URL')
+if vercel_url:
+    vercel_frontend = f"https://{vercel_url}" if not vercel_url.startswith('http') else vercel_url
+    if vercel_frontend not in cors_origins:
+        cors_origins.append(vercel_frontend)
+
+CORS(app, 
+    origins=cors_origins,
     methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization", "Accept"],
     supports_credentials=True)

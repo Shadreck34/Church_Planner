@@ -10,12 +10,16 @@ WORKDIR /app
 # RUN apt-get update && apt-get install -y build-essential default-libmysqlclient-dev gcc \
 #     && rm -rf /var/lib/apt/lists/*
 
+# Copy requirements.txt and install dependencies
 COPY requirements.txt /app/requirements.txt
 RUN pip install --no-cache-dir -r /app/requirements.txt
 
+# Copy backend directory contents
 COPY . /app
 
-EXPOSE 5000
+# Railway provides PORT environment variable
+EXPOSE ${PORT:-5000}
 
 # Use a production WSGI server
-CMD ["gunicorn", "-w", "4", "-b", "0.0.0.0:5000", "app:app"]
+# Railway sets PORT env var, default to 5000 if not set
+CMD gunicorn -w 4 -b 0.0.0.0:${PORT:-5000} app:app
