@@ -1,0 +1,86 @@
+🕍 Church Planner – Quick Start Guide
+Church Planner is a full-featured event scheduling and reporting system for churches. This guide walks you through setup in 5 simple steps.
+
+🚀 Setup Instructions
+1. Create a Virtual Environment
+bash
+
+
+python -m venv venv
+Windows:
+bash
+
+
+venv\Scripts\activate
+macOS / Linux:
+bash
+
+
+source venv/bin/activate
+2. Install Dependencies
+From the project root (where requirements.txt is located):
+
+bash
+
+pip install -r requirements.txt
+💡 If requirements.txt is missing, install manually:
+pip install flask flask-mysqldb flask-cors PyMySQL bcrypt PyJWT python-dotenv 
+
+3. Configure the Database
+Option A: Local MySQL
+Import the provided SQL file:
+church_planner_v2(2).sql into your MySQL server.
+This creates all tables and a default superadmin user.
+Option B: Cloud (PlanetScale / Render)
+Set the DATABASE_URL environment variable (see below).
+✅ The app auto-detects DATABASE_URL and overrides local config. 
+
+4. Run the Application
+Navigate to the backend folder and start the server:
+
+bash
+
+
+cd Event-Management/Event-Management/backend
+python app.py
+✅ The app runs at: http://localhost:5000
+
+5. Log In
+Go to:
+👉 http://localhost:5000/login.html
+
+Default Super Admin Credentials:
+Email: churchSuperAdmin
+Password: Churchplanner2025
+🔐 After login, you can: 
+
+Create new users (default role: viewer)
+Promote users to planner, admin, or superadmin
+👥 User Roles
+superadmin
+Full access (users, events, templates, reports)
+admin
+Manage users, templates, delete events
+planner
+Create/edit events, record attendance
+viewer
+View-only access
+🌐 Optional: Environment Variables
+Create a .env file in the backend folder:
+
+env
+
+SECRET_KEY=your_very_strong_secret_here_123!
+DATABASE_URL=mysql://user:pass@localhost:3306/church_plannerv2
+CORS_ORIGINS=http://localhost:5500,https://yourdomain.com
+SECRET_KEY
+JWT signing key (use a strong random string)
+DATABASE_URL
+MySQL connection URL (overrides config)
+CORS_ORIGINS
+Comma-separated list of allowed frontend origins
+📝 Notes
+The app uses JWT tokens stored in localStorage.
+All API calls use the authFetch wrapper (auth.js).
+Recurring events are expanded into individual instances.
+Conflict detection respects location (events in different rooms don’t conflict).
